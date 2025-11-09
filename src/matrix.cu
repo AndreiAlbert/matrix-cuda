@@ -52,6 +52,62 @@ namespace kernels {
             output[col * rows + row] = input[row * cols + col];
         }
     }
+    __global__ void hadamard(const float *a, const float *b, float *result, int size) {
+        int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        if(idx < size) {
+            result[idx] = a[idx] * b[idx];
+        }
+    }
+    __global__ void setup_curand(unsigned long long seed, curandState_t *states, int size) {
+        int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        if(idx < size) {
+            curand_init(seed + idx, 0, 0, &states[idx]);
+        }
+    }
+    __global__ void randomize(float *data, curandState_t *states, int size) {
+        int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        if(idx < size) {
+            curandState_t local_state = states[idx];
+            data[idx] = curand_uniform(&local_state) * 2.0f - 1.0f;
+            states[idx] = local_state;
+        }
+    }
+
+    __device__ float d_sigmoid(float x) {
+        return 1.0f / (1.0f + expf(-x));
+    }
+    
+    __global__ void sigmoid(const float *input, float *output, int size) {
+        int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        if(idx < size) {
+            output[idx] = d_sigmoid(input[idx]);
+        }
+    }
+
+    __global__ void sigmoid_derivative(const float *input, float *output, int size) {
+        int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        if(idx < size) {
+            output[idx] = input[idx] * (1 - input[idx]);
+        }
+    }
+
+    __device__ float d_relu(float x) {
+        return fmax(0.0f, x);
+    }
+
+    __global__ void relu(const float *input, float *output, int size) {
+        int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        if(idx < size) {
+            output[idx]  = d_relu(input[idx]);
+        }
+    }
+
+    __global__ void relu_derivative(const float *input, float *output, int size) {
+        int idx = blockIdx.x * blockDim.x + threadIdx.x;
+        if(idx < size) {
+            output[idx] = (input[idx] > 0.0f) ? 1.0f: 0.0f;
+        }
+    }
 }
 
 Matrix::Matrix(int rows, int cols): m_rows(rows), m_cols(cols), m_size(rows * cols) {
@@ -137,12 +193,73 @@ Matrix Matrix::operator*(const float scalar) const {
     return result;
 }
 
+Matrix Matrix::hadamard(const Matrix& other) const {
+    if (m_rows != other.m_rows || m_cols != other.m_cols) {
+        throw std::invalid_argument("Matrix dimensions must match");
+    }
+    Matrix result(m_rows, m_cols);
+    int block_size = 256; 
+    int num_blocks = (m_size + block_size - 1) / block_size;
+    kernels::hadamard<<<num_blocks, block_size>>>(m_data, other.m_data, result.m_data, m_size);
+    CUDA_CHECK(cudaDeviceSynchronize());
+    return result;
+}
+
 Matrix Matrix::transpose() const {
     Matrix result(m_cols, m_rows);
     dim3 block_size(16, 16);
     dim3 grid_size((m_cols + block_size.x - 1) / block_size.x, 
         (m_rows + block_size.y - 1) / block_size.y);
     kernels::transpose<<<grid_size, block_size>>>(m_data, result.m_data, m_rows, m_cols);
+    CUDA_CHECK(cudaDeviceSynchronize());
+    return result;
+}
+
+void Matrix::randomize() {
+    curandState_t *states; 
+    CUDA_CHECK(cudaMallocManaged(&states, m_size * sizeof(curandState_t)));
+
+    int block_size = 256;
+    int num_blocks = (m_size + block_size - 1) / block_size;
+    kernels::setup_curand<<<num_blocks, block_size>>>((unsigned long long)time(0), states, m_size);
+    CUDA_CHECK(cudaDeviceSynchronize());
+    kernels::randomize<<<num_blocks, block_size>>>(m_data, states, m_size);
+    CUDA_CHECK(cudaDeviceSynchronize());
+    CUDA_CHECK(cudaFree(states));
+}
+
+Matrix Matrix::sigmoid() const {
+    Matrix result(m_rows, m_cols);
+    int block_size = 256;
+    int num_blocks = (m_size + block_size - 1) / block_size;
+    kernels::sigmoid<<<num_blocks, block_size>>>(m_data, result.m_data, m_size);
+    CUDA_CHECK(cudaDeviceSynchronize());
+    return result;
+}
+
+Matrix Matrix::sigmoid_derivative() const {
+    Matrix result(m_rows, m_cols);
+    int block_size = 256;
+    int num_blocks = (m_size + block_size - 1) / block_size;
+    kernels::sigmoid_derivative<<<num_blocks, block_size>>>(m_data, result.m_data, m_size);
+    CUDA_CHECK(cudaDeviceSynchronize());
+    return result;
+}
+
+Matrix Matrix::relu() const {
+    Matrix result(m_rows, m_cols);
+    int block_size = 256;
+    int num_blocks = (m_size + block_size - 1) / block_size;
+    kernels::relu<<<num_blocks, block_size>>>(m_data, result.m_data, m_size);
+    CUDA_CHECK(cudaDeviceSynchronize());
+    return result;
+}
+
+Matrix Matrix::relu_derivative() const {
+    Matrix result(m_rows, m_cols);
+    int block_size = 256;
+    int num_blocks = (m_size + block_size - 1) / block_size;
+    kernels::relu_derivative<<<num_blocks, block_size>>>(m_data, result.m_data, m_size);
     CUDA_CHECK(cudaDeviceSynchronize());
     return result;
 }
