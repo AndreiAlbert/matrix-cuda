@@ -29,7 +29,7 @@ namespace kernels {
         // a_cols is equal to b_rows
         int row = blockIdx.y * blockDim.y + threadIdx.y; 
         int col = blockIdx.x * blockDim.x + threadIdx.x;
-        if(row < a_rows && col < a_cols) {
+        if(row < a_rows && col < b_cols) {
             float sum = 0.0f; 
             for(int i = 0; i < a_cols; ++i) {
                 sum += a[row * a_cols + i] * b[i * b_cols + col];
