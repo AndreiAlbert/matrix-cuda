@@ -8,12 +8,12 @@ BUILD_DIR = build
 TARGET = program
 
 CPP_SOURCES = main.cpp
-CU_SOURCES = $(SRC_DIR)/matrix.cu
+CU_SOURCES = $(SRC_DIR)/matrix.cu $(SRC_DIR)/nn.cu
 
 CPP_OBJECTS = $(BUILD_DIR)/main.o
-CU_OBJECTS = $(BUILD_DIR)/matrix.o
+CU_OBJECTS = $(BUILD_DIR)/matrix.o $(BUILD_DIR)/nn.o
 
-HEADERS = $(INCLUDE_DIR)/matrix.cuh
+HEADERS = $(INCLUDE_DIR)/matrix.cuh $(INCLUDE_DIR)/nn.cuh
 
 all: $(TARGET)
 
