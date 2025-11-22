@@ -1,5 +1,6 @@
 #include "../include/nn.cuh"
 #include <iostream>
+#include <algorithm> 
 
 NeuralNetwork::NeuralNetwork(const std::vector<int>& layer_sizes)
     : m_layer_sizes(layer_sizes), m_num_layers(layer_sizes.size()) {
@@ -14,9 +15,13 @@ NeuralNetwork::NeuralNetwork(const std::vector<int>& layer_sizes)
         int rows = layer_sizes[i+1];
         int cols = layer_sizes[i];
         m_weights.emplace_back(rows, cols);
-        m_weights.back().randomize(); 
+        m_weights.back().randomize();
+        
+        m_weights.back() = m_weights.back() * 0.05f; 
+
         m_biases.emplace_back(rows, 1);
         m_biases.back().randomize(); 
+        m_biases.back() = m_biases.back() * 0.05f;
     }
 }
 
@@ -29,9 +34,11 @@ Matrix NeuralNetwork::feedforward(const Matrix& input) {
     ones.fill(1.0f);
     m_activations.clear();
     m_z_values.clear();
+    
     // Store the input as the first "activation"
     m_activations.emplace_back(input.rows(), input.cols());
     CUDA_CHECK(cudaMemcpy(m_activations[0].data(), input.data(), input.rows() * input.cols() * sizeof(float), cudaMemcpyDeviceToDevice));
+    
     for (int i = 0; i < m_num_layers - 1; ++i) {
         // z = W * a_prev
         Matrix z = m_weights[i] * m_activations.back();
@@ -62,13 +69,11 @@ void NeuralNetwork::backpropagate(const Matrix& input, const Matrix& target, flo
     ones.fill(1.0f);
 
     Matrix output = feedforward(input);
-    Matrix d_cost = output - target; // dC/da (a - y)
-    Matrix delta = d_cost.hadamard(m_activations.back().sigmoid_derivative());  // (dC/dA) * (da/dz)
+    Matrix d_cost = output - target; 
+    Matrix delta = d_cost.hadamard(m_activations.back().sigmoid_derivative()); 
 
     for (int l = m_num_layers - 2; l >= 0; --l) {
-        // We use the activations array here because the dz/dw is just x (previous layer input)
         Matrix d_weights = (delta * m_activations[l].transpose()) * (1.0f / batch_size); 
-        
         Matrix d_bias = (delta * ones) * (1.0f / batch_size); 
         if (l > 0) {
             Matrix sp = m_activations[l].sigmoid_derivative(); 
@@ -79,12 +84,32 @@ void NeuralNetwork::backpropagate(const Matrix& input, const Matrix& target, flo
     }
 }
 
-// Training loop
 void NeuralNetwork::train(const Matrix& train_inputs, const Matrix& train_targets, int epochs, float learning_rate) {
+    int batch_size = 64; 
+    int num_samples = train_inputs.cols();
+    
+    Matrix batch_in(train_inputs.rows(), batch_size);
+    Matrix batch_out(train_targets.rows(), batch_size);
+
     for (int i = 0; i < epochs; ++i) {
-        backpropagate(train_inputs, train_targets, learning_rate);
-        if ((i % (epochs / 10)) == 0 || i == epochs - 1) {
-            std::cout << "Epoch " << i << "/" << epochs << std::endl;
+        int batch_count = 0;
+        
+        for (int j = 0; j < num_samples; j += batch_size) {
+            if (j + batch_size > num_samples) break;
+            for (int c = 0; c < batch_size; ++c) {
+                int global_col = j + c;
+                for (int r = 0; r < train_inputs.rows(); ++r) {
+                     batch_in.data()[r * batch_size + c] = train_inputs.get(r, global_col);
+                }
+                for (int r = 0; r < train_targets.rows(); ++r) {
+                     batch_out.data()[r * batch_size + c] = train_targets.get(r, global_col);
+                }
+            }
+            backpropagate(batch_in, batch_out, learning_rate);
+            batch_count++;
+        }
+        if ((i % 10) == 0 || i == epochs - 1) {
+            std::cout << "Epoch " << i << "/" << epochs << " complete." << std::endl;
         }
     }
     std::cout << "Training complete." << std::endl;
